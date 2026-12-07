@@ -41,6 +41,8 @@ struct BluetoothScanSheet: View {
                             }
                         }
                     }
+                    // 列表撑满剩余高度，说明文字贴在列表下方、不被底部留白隔开
+                    .frame(maxHeight: .infinity)
                     VStack(spacing: 2) {
                         Text("RSSI 越接近 0 越近；小于 -80 dBm 就比较远。")
                         Text("带勾的是能匹配你已配置门禁的设备。")
@@ -51,7 +53,6 @@ struct BluetoothScanSheet: View {
                     .multilineTextAlignment(.center)
                 }
 
-                Spacer(minLength: 0)
             }
             .padding(20)
             .navigationTitle("蓝牙扫描")
