@@ -41,6 +41,76 @@ enum BLEProtocol {
         return Array(Hex.bytes(fromHex: compact).dropFirst(2))
     }
 
+    /// 从广播的 manufacturer data 里提取完整 MAC。
+    ///
+    /// 占位 MAC 的后 4 字节来自蓝牙名、是已知正确的设备标识。这里以这 4 字节
+    /// (tail) 为锚点，在厂商数据里找「tail 前面紧挨着的 2 字节」，拼成完整 MAC。
+    /// 兼容两种字节序：
+    /// - 正序：厂商数据里出现 `AA BB CC DD`（= tail），它前面的 2 字节就是真实前缀；
+    /// - 反序：出现 `DD CC BB AA`（= tail 反序），它后面的 2 字节反序后是真实前缀。
+    ///
+    /// 采纳条件很严：候选必须满足「后 4 字节 == tail」且「前 2 字节不是 00:0X 占位」。
+    /// 任何一个不满足就返回 nil，调用方保持原 MAC 不变，绝不会覆盖成错误值。
+    ///
+    /// - Parameters:
+    ///   - manufacturerHex: 广播里 manufacturer data 的十六进制串。
+    ///   - knownTail: 已知的后 4 字节（8 个 hex），来自蓝牙名。
+    static func realMac(fromManufacturerHex manufacturerHex: String, knownTail: String) -> String? {
+        let adv = Hex.normalize(manufacturerHex)
+        let tail = Hex.normalize(knownTail)
+        guard tail.count == 8 else { return nil }
+
+        var candidates: [String] = []
+
+        // 正序：找到 tail，取其前 4 个 hex
+        for prefix in prefixes(before: tail, in: adv) {
+            candidates.append(prefix + tail)
+        }
+        // 反序：找到 tail 的字节倒序，取其后的 4 个 hex 再倒回来
+        let reversedTail = Hex.reversedPairs(tail)
+        for suffixReversed in suffixes(after: reversedTail, in: adv) {
+            candidates.append(Hex.reversedPairs(suffixReversed) + tail)
+        }
+
+        // 校验：候选后 4 字节必须是 tail、前 2 字节不能是 00:0X 占位
+        for candidate in candidates {
+            guard candidate.count == 12, candidate.allSatisfy(\.isHexDigit) else { continue }
+            guard String(candidate.suffix(8)) == tail else { continue }
+            let head = String(candidate.prefix(4))
+            guard head.prefix(3) != "000" else { continue }  // 排除占位前缀
+            return Hex.formatMac(candidate)
+        }
+        return nil
+    }
+
+    /// 找出 `needle` 在 `text` 中所有出现位置，返回每个位置紧挨着的前 4 个 hex。
+    private static func prefixes(before needle: String, in text: String) -> [String] {
+        guard !needle.isEmpty else { return [] }
+        var result: [String] = []
+        var start = text.startIndex
+        while start < text.endIndex,
+              let range = text.range(of: needle, range: start..<text.endIndex) {
+            let before = text[text.startIndex..<range.lowerBound]
+            if before.count >= 4 { result.append(String(before.suffix(4))) }
+            start = range.upperBound
+        }
+        return result
+    }
+
+    /// 找出 `needle` 在 `text` 中所有出现位置，返回每个位置紧挨着的后 4 个 hex。
+    private static func suffixes(after needle: String, in text: String) -> [String] {
+        guard !needle.isEmpty else { return [] }
+        var result: [String] = []
+        var start = text.startIndex
+        while start < text.endIndex,
+              let range = text.range(of: needle, range: start..<text.endIndex) {
+            let after = text[range.upperBound...]
+            if after.count >= 4 { result.append(String(after.prefix(4))) }
+            start = range.upperBound
+        }
+        return result
+    }
+
     /// 由蓝牙名称推出一个「够用」的 MAC。握手帧只吃 MAC 的后 4 字节，
     /// 且蓝牙名的第 4~11 位正好是这 4 字节；前 2 字节填什么都不影响开锁，
     /// 这里补 0 占位。填了蓝牙名却没抄 MAC 时省一次手抄。

@@ -62,6 +62,14 @@ struct HomeView: View {
                                            ? .linear(duration: 1).repeatForever(autoreverses: false)
                                            : .default,
                                            value: checkingUpdate)
+                                .overlay(alignment: .topTrailing) {
+                                    if store.updateBadge {
+                                        Circle()
+                                            .fill(Theme.danger)
+                                            .frame(width: 8, height: 8)
+                                            .offset(x: 5, y: -5)
+                                    }
+                                }
                         }
                         .tint(Theme.textSecondary)
                         .disabled(checkingUpdate)
@@ -129,6 +137,9 @@ struct HomeView: View {
             }
         }
         .animation(.snappy, value: homeToast)
+        .task {
+            await silentCheckForUpdateIfNeeded()
+        }
         .sheet(isPresented: $showElderSetup) {
             elderSetupSheet
                 .presentationDetents([.medium])
@@ -276,6 +287,27 @@ struct HomeView: View {
 
     // MARK: - 版本检查
 
+    /// 启动后静默检查：距上次满 6 小时才请求，只在发现新版本时点亮红点，
+    /// 不弹窗、不震动、不提示。失败静默忽略；无论成功失败都记时间，避免频繁请求 GitHub。
+    private func silentCheckForUpdateIfNeeded() async {
+        guard store.autoCheckUpdate else { return }
+        let now = Date()
+        if let last = store.lastUpdateCheckAt,
+           now.timeIntervalSince(last) < Self.updateCheckInterval {
+            return
+        }
+        store.lastUpdateCheckAt = now
+        do {
+            let release = try await UpdateChecker.fetchLatest()
+            store.updateBadge = UpdateChecker.isNewer(
+                latest: release.tag, current: Self.currentAppVersion
+            )
+        } catch {
+            // 静默失败：不动 badge，也不提示
+        }
+    }
+
+    /// 手动点更新图标：走原来的弹窗/提示流程；成功后清掉红点。
     private func checkForUpdate() async {
         guard !checkingUpdate else { return }
         checkingUpdate = true
@@ -284,6 +316,8 @@ struct HomeView: View {
 
         do {
             let release = try await UpdateChecker.fetchLatest()
+            store.lastUpdateCheckAt = Date()
+            store.updateBadge = false
             let current = Self.currentAppVersion
             if UpdateChecker.isNewer(latest: release.tag, current: current) {
                 latestRelease = release
@@ -298,6 +332,9 @@ struct HomeView: View {
             flashHomeToast("检查更新失败：\(error.localizedDescription)", isError: true)
         }
     }
+
+    /// 静默检查间隔：6 小时。
+    private static let updateCheckInterval: TimeInterval = 6 * 60 * 60
 
     private static var currentAppVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?"

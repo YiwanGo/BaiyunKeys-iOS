@@ -7,10 +7,18 @@ struct BluetoothScanSheet: View {
     let fallbackStatus: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppStore.self) private var store
     @State private var scanner = BluetoothScanner()
 
     private var sorted: [BluetoothScanner.Discovery] {
         scanner.discoveries.sorted { $0.rssi > $1.rssi }
+    }
+
+    /// 返回这条广播能匹配到的门禁名称（可能多套，比如同名的不同门）。
+    private func matchingDoorNames(for discovery: BluetoothScanner.Discovery) -> [String] {
+        store.doors.filter { door in
+            DoorMatcher.matches(name: discovery.name, manufacturerHex: discovery.manufacturerHex, door: door)
+        }.map(\.displayName)
     }
 
     var body: some View {
@@ -33,9 +41,10 @@ struct BluetoothScanSheet: View {
                             }
                         }
                     }
-                    Text("RSSI 越接近 0 越近；一般小于 -80 dBm 就比较远了。")
+                    Text("RSSI 越接近 0 越近；小于 -80 dBm 就比较远。带勾的是能匹配你已配置门禁的设备。")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
                 }
 
                 Spacer(minLength: 0)
@@ -76,21 +85,35 @@ struct BluetoothScanSheet: View {
     }
 
     private func row(_ d: BluetoothScanner.Discovery) -> some View {
-        HStack(spacing: 12) {
+        let matches = matchingDoorNames(for: d)
+        return HStack(spacing: 12) {
             signalIcon(rssi: d.rssi)
                 .frame(width: 26)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(d.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(d.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if !matches.isEmpty {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.brand)
+                    }
+                }
                 Text(d.id.uuidString)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(Theme.textTertiary)
                     .textSelection(.enabled)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                if !matches.isEmpty {
+                    Text("可匹配：\(matches.joined(separator: "、"))")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.brand)
+                        .lineLimit(2)
+                }
             }
 
             Spacer(minLength: 8)

@@ -56,6 +56,8 @@ final class UnlockService: NSObject {
     private let connectTimeout: TimeInterval = 8
     private let seedTimeout: TimeInterval = 5
     private let ackTimeout: TimeInterval = 20
+    /// 快速模式等「当前选中的门」出现的窗口；超时就用备选门开锁。
+    private let quickPreferredWindow: TimeInterval = 1.2
     private let maxLogLines = 200
 
     // MARK: - 内部状态
@@ -86,6 +88,12 @@ final class UnlockService: NSObject {
     /// 扫描时的服务过滤。前台走 `nil` 扫全部再按特征属性挑服务；
     /// 后台走已知 UUID（iOS 后台扫描强制要求指定 UUID）。
     @ObservationIgnored private var scanFilter: [CBUUID]?
+    /// 本次命中门锁那条广播里的 manufacturer data，成功开锁后用于补全占位 MAC 的前 2 字节。
+    @ObservationIgnored private var matchedManufacturerHex: String?
+    /// 快速模式：用户当前选中的门禁 ID。扫描到它时优先连接，避免开错门。
+    @ObservationIgnored private var preferredDoorID: String?
+    /// 快速模式：在等到当前选中门之前，先记住的第一个备选（门 + 外设 + 信号 + 厂商数据）。
+    @ObservationIgnored private var quickFallback: (door: DoorConfig, peripheral: CBPeripheral, rssi: Int, manufacturerHex: String?)?
 
     /// 快速模式候选池：不指定具体门锁，扫描到匹配池里任一条就把它当目标。
     /// 值为 nil 表示单门锁模式（走 `target`）。
@@ -124,6 +132,9 @@ final class UnlockService: NSObject {
         self.silentOnly = false
         self.scanFilter = scanFilter
         self.completion = completion
+        self.preferredDoorID = nil
+        self.quickFallback = nil
+        self.matchedManufacturerHex = nil
         self.maxAttempts = store.autoRetry ? max(1, store.autoRetryCount) : 1
         self.attempt = 0
         logs.removeAll()
@@ -154,6 +165,9 @@ final class UnlockService: NSObject {
         self.silentOnly = false
         self.scanFilter = nil
         self.completion = nil
+        self.preferredDoorID = store.current?.id
+        self.quickFallback = nil
+        self.matchedManufacturerHex = nil
         self.maxAttempts = store.autoRetry ? max(1, store.autoRetryCount) : 1
         self.attempt = 0
         logs.removeAll()
@@ -174,6 +188,9 @@ final class UnlockService: NSObject {
         self.silentOnly = true
         self.scanFilter = nil
         self.completion = nil
+        self.preferredDoorID = nil
+        self.quickFallback = nil
+        self.matchedManufacturerHex = nil
         self.maxAttempts = 1
         self.attempt = 0
         logs.removeAll()
@@ -253,6 +270,25 @@ final class UnlockService: NSObject {
         central.scanForPeripherals(withServices: scanFilter, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
 
         scheduleScanTimeout()
+    }
+
+    /// 快速模式真正开始连一扇门：锁定目标、记厂商数据、写日志，再走通用 connect。
+    private func connectQuick(_ door: DoorConfig, peripheral: CBPeripheral, rssi: Int,
+                              manufacturerHex: String?, reason: String) {
+        target = door
+        candidatePool = nil
+        store?.select(id: door.id)
+        matchedManufacturerHex = manufacturerHex
+        log("快速模式命中\(reason)：\(door.displayName)（RSSI \(rssi)）")
+        connect(peripheral)
+    }
+
+    /// 等当前选中门的窗口到期：没等到就开暂存的备选门。
+    private func connectQuickFallbackIfNeeded() {
+        guard phase == .scanning, let fallback = quickFallback else { return }
+        quickFallback = nil
+        connectQuick(fallback.door, peripheral: fallback.peripheral, rssi: fallback.rssi,
+                     manufacturerHex: fallback.manufacturerHex, reason: "（备选）")
     }
 
     private func connect(_ peripheral: CBPeripheral) {
@@ -386,6 +422,7 @@ final class UnlockService: NSObject {
         // 缓存必须在 teardown 之前取，teardown 会清空 peripheral
         if success, let target, let id = peripheral?.identifier.uuidString {
             store?.cachePeripheral(id, for: target.id)
+            refinePlaceholderMacIfPossible(target)
         }
         // 静默模式下的失败不写历史、不震动、不设 .failure；成功仍然按正常路径走。
         let visible = !silentOnly || success
@@ -408,6 +445,28 @@ final class UnlockService: NSObject {
         completion = nil
         cb?(success, message)
         silentOnly = false
+    }
+
+    /// 开锁成功后，若当前 MAC 是由蓝牙名推出的占位值（00:0X 开头），
+    /// 尝试用命中门锁那条广播里的 manufacturer data 补全真实前 2 字节。
+    /// 提取不到或校验不过就保持原样，绝不影响已经成功的开锁。
+    private func refinePlaceholderMacIfPossible(_ door: DoorConfig) {
+        guard let advHex = matchedManufacturerHex,
+              let placeholder = BLEProtocol.macFromBluetoothName(door.bluetoothName),
+              Hex.normalize(door.mac) == Hex.normalize(placeholder) else { return }
+
+        let tail = String(Hex.normalize(placeholder).suffix(8))
+        guard let real = BLEProtocol.realMac(fromManufacturerHex: advHex, knownTail: tail) else {
+            log("广播未含可提取的完整 MAC，保留占位 MAC", .debug)
+            return
+        }
+
+        var updated = door
+        updated.mac = real
+        // save() 在 MAC 变化时会清掉缓存的外设 UUID，这里手动保留刚写入的缓存。
+        updated.cachedPeripheralID = store?.doors.first(where: { $0.id == door.id })?.cachedPeripheralID
+        store?.save(updated)
+        log("已从广播补全真实 MAC：\(door.mac) → \(real)", .info)
     }
 
     /// 扫描 / 连接类失败可自动重试，协议类失败直接结束。
@@ -471,6 +530,7 @@ final class UnlockService: NSObject {
             central?.cancelPeripheralConnection(peripheral)
         }
         peripheral = nil
+        quickFallback = nil
         readCharacteristic = nil
         writeCharacteristic = nil
         stage = .idle
@@ -561,14 +621,36 @@ extension UnlockService: CBCentralManagerDelegate {
         let localName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? ""
         let name = (peripheral.name ?? localName).uppercased()
 
-        // 快速模式：拿池里的每一条挨个试；命中就把它当目标继续走。
+        // 快速模式：命中池里任一门禁。当前选中的门优先于 RSSI——
+        // 先给它一个短窗口，窗口内它出现就开它；否则窗口到了开第一个命中的备选。
         if let pool = candidatePool {
-            if let hit = pool.first(where: { matches(name: name, advertisement: advertisementData, door: $0) }) {
-                target = hit
-                candidatePool = nil
-                store?.select(id: hit.id)
-                log("快速模式命中：\(hit.displayName)（RSSI \(RSSI)）")
-                connect(peripheral)
+            guard let hit = pool.first(where: { matches(name: name, advertisement: advertisementData, door: $0) }) else {
+                return
+            }
+
+            if hit.id == preferredDoorID {
+                // 当前选中的门出现了，取消备选等待，立刻开它
+                cancelTimer(&stepTimer)
+                quickFallback = nil
+                connectQuick(hit, peripheral: peripheral, rssi: RSSI.intValue,
+                             manufacturerHex: Self.manufacturerHex(from: advertisementData),
+                             reason: "当前选中门")
+                return
+            }
+
+            // 命中别的门：没有优先目标就直接开；有则暂存为备选并等一个小窗口
+            guard preferredDoorID != nil else {
+                connectQuick(hit, peripheral: peripheral, rssi: RSSI.intValue,
+                             manufacturerHex: Self.manufacturerHex(from: advertisementData),
+                             reason: "快速模式")
+                return
+            }
+            if quickFallback == nil {
+                quickFallback = (hit, peripheral, RSSI.intValue, Self.manufacturerHex(from: advertisementData))
+                log("发现 \(hit.displayName)（RSSI \(RSSI)），等待当前选中门…", .debug)
+                schedule(&stepTimer, after: quickPreferredWindow) { [weak self] in
+                    self?.connectQuickFallbackIfNeeded()
+                }
             }
             return
         }
@@ -579,28 +661,25 @@ extension UnlockService: CBCentralManagerDelegate {
             log("发现设备 \(name.isEmpty ? "未知" : name) RSSI=\(RSSI)", .debug)
             return
         }
+        matchedManufacturerHex = Self.manufacturerHex(from: advertisementData)
         log("匹配到门锁 \(name)（RSSI \(RSSI)）")
         connect(peripheral)
     }
 
-    /// 判断某个广播是否属于给定门锁：优先看蓝牙名等值，其次看厂商数据里
-    /// 是否含 MAC / 反序 MAC / 名字的 ASCII 编码。
-    private func matches(name: String, advertisement: [String: Any], door: DoorConfig) -> Bool {
-        let wanted = door.bluetoothName.uppercased()
-        if !wanted.isEmpty, name == wanted { return true }
+    /// 把广播里的 manufacturer data 转成十六进制串，供开锁成功后提取真实 MAC。
+    private static func manufacturerHex(from advertisement: [String: Any]) -> String? {
+        guard let data = advertisement[CBAdvertisementDataManufacturerDataKey] as? Data else { return nil }
+        let hex = Hex.string(data)
+        return hex.isEmpty ? nil : hex
+    }
 
-        guard let manufacturer = advertisement[CBAdvertisementDataManufacturerDataKey] as? Data else {
-            return false
-        }
-        let advHex = Hex.string(manufacturer)
-        let macHex = door.mac.uppercased().filter { $0.isHexDigit }
-        if !macHex.isEmpty, advHex.contains(macHex) || advHex.contains(Hex.reversedPairs(macHex)) {
-            return true
-        }
-        if !wanted.isEmpty, advHex.contains(Hex.ascii(wanted)) {
-            return true
-        }
-        return false
+    /// 判断某个广播是否属于给定门锁。逻辑抽在 DoorMatcher，与「附近设备」页共用。
+    private func matches(name: String, advertisement: [String: Any], door: DoorConfig) -> Bool {
+        DoorMatcher.matches(
+            name: name,
+            manufacturerHex: Self.manufacturerHex(from: advertisement),
+            door: door
+        )
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {

@@ -32,6 +32,9 @@ final class AppStore {
         static let showLogsExpanded = "showLogsExpanded"
         static let showHistoryExpanded = "showHistoryExpanded"
         static let pendingUnlockDoor = "pendingUnlockDoor"
+        static let lastUpdateCheckAt = "lastUpdateCheckAt"
+        static let updateBadge = "updateBadge"
+        static let autoCheckUpdate = "autoCheckUpdate"
     }
 
     static let historyLimit = 50
@@ -283,6 +286,27 @@ final class AppStore {
             return Theme(rawValue: raw) ?? .auto
         }
         set { withMutation(keyPath: \.theme) { defaults.set(newValue.rawValue, forKey: Keys.theme) } }
+    }
+
+    /// 上次（静默）检查更新的时间。未检查过返回 nil。
+    var lastUpdateCheckAt: Date? {
+        get { access(keyPath: \.lastUpdateCheckAt); return defaults.object(forKey: Keys.lastUpdateCheckAt) as? Date }
+        set { withMutation(keyPath: \.lastUpdateCheckAt) {
+            if let newValue { defaults.set(newValue, forKey: Keys.lastUpdateCheckAt) }
+            else { defaults.removeObject(forKey: Keys.lastUpdateCheckAt) }
+        } }
+    }
+
+    /// 静默检查发现有新版本时置 true，用于首页更新图标的红点。手动检查后清除。
+    var updateBadge: Bool {
+        get { access(keyPath: \.updateBadge); return bool(Keys.updateBadge, default: false) }
+        set { withMutation(keyPath: \.updateBadge) { defaults.set(newValue, forKey: Keys.updateBadge) } }
+    }
+
+    /// 启动后自动静默检查更新（6 小时一次）。关掉后只保留手动检查。默认开。
+    var autoCheckUpdate: Bool {
+        get { access(keyPath: \.autoCheckUpdate); return bool(Keys.autoCheckUpdate, default: true) }
+        set { withMutation(keyPath: \.autoCheckUpdate) { defaults.set(newValue, forKey: Keys.autoCheckUpdate) } }
     }
 
     /// 开锁历史，最新在前。启动时从 UserDefaults 读一次。

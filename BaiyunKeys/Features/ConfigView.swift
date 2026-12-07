@@ -392,6 +392,7 @@ struct ConfigView: View {
 
             Divider().overlay(Theme.separator)
             Group {
+                FlatToggle(title: "自动检查更新", subtitle: "启动后静默检查，每 6 小时一次；有新版本在首页更新图标上提示", isOn: $store.autoCheckUpdate)
                 FlatToggle(title: "启用生物识别", subtitle: "启动 App 时用 Face ID / Touch ID 验证", isOn: $store.requireBiometric)
                 PrefMenuRow(title: "外观", subtitle: "深色模式跟随系统或强制指定", current: store.theme.label) {
                     Picker("外观", selection: $store.theme) {

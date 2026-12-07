@@ -13,6 +13,8 @@ final class BluetoothScanner: NSObject {
         var name: String
         var rssi: Int
         var lastSeen: Date
+        /// 厂商数据的十六进制串，用于判断是否匹配已配置的门锁。
+        var manufacturerHex: String?
     }
 
     private(set) var discoveries: [Discovery] = []
@@ -79,10 +81,13 @@ extension BluetoothScanner: CBCentralManagerDelegate {
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
             ?? peripheral.name
             ?? "(未命名)"
+        let manufacturer = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data)
+            .map { Hex.string($0) }
         let entry = Discovery(id: peripheral.identifier,
                               name: name,
                               rssi: RSSI.intValue,
-                              lastSeen: Date())
+                              lastSeen: Date(),
+                              manufacturerHex: manufacturer)
         if let idx = discoveries.firstIndex(where: { $0.id == entry.id }) {
             discoveries[idx] = entry
         } else {
