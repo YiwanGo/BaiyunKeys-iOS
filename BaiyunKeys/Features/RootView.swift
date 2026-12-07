@@ -130,15 +130,6 @@ struct RootView: View {
         .onChange(of: store.doors) { _, doors in
             AppShortcuts.sync(doors: doors)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .shortcutUnlockRequested)) { note in
-            // 桌面长按点击：用通知 object 里带的 door id（确定的），先写回 pending
-            // 再走现有消费逻辑。不用 UserDefaults 里的值——那会和 scenePhase.active
-            // 的 handlePendingIntent 抢时序，读到空值就 fallback 开默认门了。
-            if let doorID = note.object as? String {
-                store.pendingUnlockDoorID = doorID
-            }
-            handlePendingIntent()
-        }
         .onChange(of: store.elderMode) { _, on in
             // 开启长辈模式后配置 tab 已被移除；若此刻仍停在 config
             // （例如通过 URL scheme 打开），把 tab 拉回 home 保持一致。

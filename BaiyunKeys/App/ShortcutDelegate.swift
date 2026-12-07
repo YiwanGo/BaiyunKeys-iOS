@@ -1,57 +1,66 @@
 import UIKit
 
-/// 处理桌面长按快捷方式的点击（冷启动 + 热启动两条路径）。
+/// 桌面长按快捷方式的处理。
 ///
-/// 不直接执行开锁 —— 只把 door id 写进 `pendingUnlockDoor`，
-/// 跟 URL scheme / App Intent 走同一条通路，由 RootView 在场景 active 时接管。
-/// 这样避开 SwiftUI App 拿不到窗口/蓝牙上下文的问题。
-final class ShortcutDelegate: NSObject, UIApplicationDelegate {
+/// 根因：App 是 scene-based（SwiftUI WindowGroup + Info.plist 的 SceneManifest），
+/// Apple 明确说明 `application(_:performActionFor:)` 对 scene-based App **不会被调用**，
+/// 必须用 SceneDelegate 的 `windowScene(_:performActionFor:)`。这就是
+/// 「App 打开了但不开锁」的原因——回调根本没触发，前面几轮全改在没用的回调上。
+///
+/// 两条路径都直接开锁（像 UnlockInBackgroundIntent 那样用独立实例），不经过
+/// 「写 pending → 通知 → RootView 消费」那条时序脆弱的链。
+enum ShortcutAction {
 
     private static let shortcutType = "unlock"
     private static let doorKey = "door"
 
-    /// 本次启动/回前台是桌面长按快捷方式触发的。RootView 的「打开即开锁 /
-    /// 切回也开锁」看到它就永久跳过——不靠时间赛跑，确定性避免抢开默认门。
-    /// 在 didFinishLaunching / performActionFor 一进来就设，不受回调顺序影响。
-    private(set) static var shortcutLaunchActive = false
-    private(set) static var shortcutDoorID: String?
+    /// 持有开锁实例：unlock 是异步流程（蓝牙扫描/连接回调），局部变量会被
+    /// ARC 释放导致回调中断，必须静态持有。
+    private static var activeUnlocker: UnlockService?
 
-    func application(
-        _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
-    ) -> Bool {
-        // 冷启动：从启动参数里取快捷方式
-        if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
-            handle(item)
-        }
+    /// 处理快捷方式，返回是否识别并处理。
+    @discardableResult
+    static func perform(_ item: UIApplicationShortcutItem?) -> Bool {
+        guard let item, item.type == shortcutType else { return false }
+        guard let doorID = item.userInfo?[doorKey] as? String, !doorID.isEmpty else { return false }
+
+        let store = AppStore()
+        let target: DoorConfig? = store.doors.first(where: { $0.id == doorID }).flatMap { $0.isUsable ? $0 : nil }
+            ?? (store.current?.isUsable == true ? store.current : nil)
+        guard let target else { return false }
+
+        let unlocker = UnlockService()
+        activeUnlocker = unlocker
+        unlocker.unlock(target, store: store)
         return true
     }
+}
 
-    func application(
-        _ application: UIApplication,
-        performActionFor shortcutItem: UIApplicationShortcutItem,
-        completionHandler: @escaping (Bool) -> Void
-    ) {
-        // 热启动：App 已在后台，系统直接回调
-        handle(shortcutItem)
-        completionHandler(true)
+/// SceneDelegate：scene-based App 处理 Home screen quick action 的唯一正确入口。
+/// 冷启动走 scene(_:willConnectTo:options:)，热启动走 windowScene(_:performActionFor:)。
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        _ = ShortcutAction.perform(connectionOptions.shortcutItem)
     }
 
-    private func handle(_ item: UIApplicationShortcutItem) {
-        guard item.type == Self.shortcutType else { return }
-        guard let doorID = item.userInfo?[Self.doorKey] as? String, !doorID.isEmpty else { return }
+    func windowScene(_ windowScene: UIWindowScene,
+                     performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(ShortcutAction.perform(shortcutItem))
+    }
+}
 
-        // 第一时间设标记：此后 RootView 的自动开锁路径一律跳过。
-        Self.shortcutDoorID = doorID
-        Self.shortcutLaunchActive = true
-        // 时间戳落盘：RootView 的自动开锁闭包执行时查「最近 2 秒有没有 shortcut 点击」，
-        // 这个窗口远大于系统回调延迟，确定性能挡住自动开锁，不靠定时器赛跑。
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "shortcutUnlockAt")
-
-        // 一份写 UserDefaults 给冷启动兜底（RootView 还没注册通知时，靠
-        // scenePhase.active 的 handlePendingIntent 读）；一份直接放通知 object
-        // 给热启动精确传递——避免只走 UserDefaults 时和 handlePendingIntent 抢时序。
-        UserDefaults.standard.set(doorID, forKey: "pendingUnlockDoor")
-        NotificationCenter.default.post(name: .shortcutUnlockRequested, object: doorID)
+/// AppDelegate：把 scene 配置指向我们的 SceneDelegate，让系统回调它。
+/// SwiftUI 的 WindowGroup 仍负责建 window，我们只在 delegate 层处理 shortcut。
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        config.delegateClass = SceneDelegate.self
+        return config
     }
 }
