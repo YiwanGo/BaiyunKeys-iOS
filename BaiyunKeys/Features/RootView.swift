@@ -110,7 +110,18 @@ struct RootView: View {
             }
         }
         .animation(.snappy, value: rootToast)
-        .onAppear(perform: handleLaunch)
+        .onAppear {
+            handleLaunch()
+            // 桌面长按快捷方式：每次进首页按当前门禁列表刷新
+            AppShortcuts.sync(doors: store.doors)
+        }
+        .onChange(of: store.doors) { _, doors in
+            AppShortcuts.sync(doors: doors)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .shortcutUnlockRequested)) { _ in
+            // 桌面长按点击：App 可能已在前台，scenePhase 不变，靠通知触发消费
+            handlePendingIntent()
+        }
         .onChange(of: store.elderMode) { _, on in
             // 开启长辈模式后配置 tab 已被移除；若此刻仍停在 config
             // （例如通过 URL scheme 打开），把 tab 拉回 home 保持一致。

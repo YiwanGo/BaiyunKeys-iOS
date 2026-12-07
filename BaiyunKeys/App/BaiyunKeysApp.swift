@@ -5,6 +5,9 @@ struct BaiyunKeysApp: App {
     @State private var store = AppStore()
     @State private var unlocker = UnlockService()
 
+    // 桌面长按快捷方式的点击回调（冷启动 / 热启动）
+    @UIApplicationDelegateAdaptor(ShortcutDelegate.self) private var appDelegate
+
     init() {
         // iOS 15+ 起 UITabBar 有 standard / scrollEdge 两套 appearance，
         // scrollEdge 默认透明——ScrollView 滚到边缘时会切成它，看起来就是

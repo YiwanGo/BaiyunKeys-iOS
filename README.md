@@ -2,7 +2,7 @@
 
 蓝牙门禁离线开锁，SwiftUI，无第三方依赖。
 
-配套安卓版：<https://github.com/YiwanGo/BaiyunKeys-Android>。
+配套安卓版：<https://github.com/YiwanGo/BaiyunKeys-Android>（Android 8+）。
 
 配套网页版：<https://baiyunkeys-web.pages.dev/>，安卓 / iOS / 电脑浏览器都能用，一套格式互通，导入导出直接搬。
 
@@ -52,6 +52,9 @@ App 注册了两个 App Intent，都能绑到快捷指令、操作按钮、轻�
 
 - **立即开锁**：打开 App 后由 RootView 接管开锁流程。
 - **后台开锁**：不打开 App，直接跑蓝牙握手再回一句提示。
+
+桌面图标**长按**也能开锁：在已配置的门禁上长按 App 图标，直接选那扇门。
+最多显示 4 套，只列出参数填完整、能用的门禁。
 
 ## URL scheme
 
