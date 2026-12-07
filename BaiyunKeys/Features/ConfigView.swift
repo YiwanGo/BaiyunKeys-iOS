@@ -446,7 +446,6 @@ struct ConfigView: View {
             VStack(spacing: 8) {
                 aboutRow("App 版本", Self.appVersion)
                 aboutRow("iOS 版本", UIDevice.current.systemVersion)
-                aboutRow("蓝牙状态", unlocker.bluetoothStatus)
             }
 
             Divider().overlay(Theme.separator)
@@ -459,7 +458,7 @@ struct ConfigView: View {
                         permissions.openSettings()
                     }
                 }
-                permissionRow("相机（二维码导入）", state: permissions.camera) {
+                permissionRow("相机", state: permissions.camera) {
                     if permissions.camera.canRequest {
                         Task { await permissions.requestCameraIfNeeded() }
                     } else if permissions.camera.canOpenSettings {
@@ -467,7 +466,7 @@ struct ConfigView: View {
                     }
                 }
                 permissionRow(
-                    "Face ID / Touch ID",
+                    "生物识别",
                     state: permissions.biometric,
                     label: permissions.biometric == .granted ? "可用" : "未启用或设备不支持"
                 )

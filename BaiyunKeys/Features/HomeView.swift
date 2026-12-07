@@ -582,10 +582,10 @@ struct HomeView: View {
         Card {
             EmptyStateView(
                 symbol: "key.slash",
-                title: "还没有门禁参数",
-                message: "前往「配置」页，通过自动获取或手动录入你的门禁信息。"
+                title: "尚未配置门禁",
+                message: "到「配置」页新增一套参数，或导入已有配置。"
             )
-            FilledButton(title: "去配置门禁", symbol: "arrow.right") {
+            FilledButton(title: "去配置", symbol: "arrow.right") {
                 selectedTab = .config
             }
         }
