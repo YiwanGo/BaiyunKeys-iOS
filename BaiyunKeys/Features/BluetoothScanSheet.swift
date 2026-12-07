@@ -45,6 +45,7 @@ struct BluetoothScanSheet: View {
                         Text("RSSI 越接近 0 越近；小于 -80 dBm 就比较远。")
                         Text("带勾的是能匹配你已配置门禁的设备。")
                     }
+                    .frame(maxWidth: .infinity)
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)

@@ -14,24 +14,20 @@ enum ShortcutAction {
     private static let shortcutType = "unlock"
     private static let doorKey = "door"
 
-    /// 持有开锁实例：unlock 是异步流程（蓝牙扫描/连接回调），局部变量会被
-    /// ARC 释放导致回调中断，必须静态持有。
-    private static var activeUnlocker: UnlockService?
-
-    /// 处理快捷方式，返回是否识别并处理。
+    /// 处理快捷方式：把 door id 落盘 + 发通知，交给 RootView 用 UI 上的 unlocker 执行。
+    ///
+    /// 不再在 delegate 里用独立 UnlockService 静默开锁 —— 那样失败了用户什么都看不到，
+    /// 而且冷启动时权限/状态没就绪会直接失败。改为走 RootView 的正常开锁通路：
+    /// scenePhase.active 一定会触发 handlePendingIntent 读 pending 开锁，且 UI 有可见状态。
     @discardableResult
     static func perform(_ item: UIApplicationShortcutItem?) -> Bool {
         guard let item, item.type == shortcutType else { return false }
         guard let doorID = item.userInfo?[doorKey] as? String, !doorID.isEmpty else { return false }
 
-        let store = AppStore()
-        let target: DoorConfig? = store.doors.first(where: { $0.id == doorID }).flatMap { $0.isUsable ? $0 : nil }
-            ?? (store.current?.isUsable == true ? store.current : nil)
-        guard let target else { return false }
-
-        let unlocker = UnlockService()
-        activeUnlocker = unlocker
-        unlocker.unlock(target, store: store)
+        // 落盘：scenePhase.active 的 handlePendingIntent 会读它
+        UserDefaults.standard.set(doorID, forKey: "pendingUnlockDoor")
+        // 通知：App 已在前台时 scenePhase 不变，靠通知触发消费
+        NotificationCenter.default.post(name: .shortcutUnlockRequested, object: doorID)
         return true
     }
 }
