@@ -54,6 +54,9 @@ struct BluetoothScanSheet: View {
                 }
 
             }
+            // VStack 撑满 sheet 高度，内部 ScrollView 的 maxHeight:.infinity 才有参照，
+            // 才能把说明文字压到底部；否则 VStack 按内容高度，底部留白。
+            .frame(maxHeight: .infinity)
             .padding(20)
             .navigationTitle("蓝牙扫描")
             .navigationBarTitleDisplayMode(.inline)
