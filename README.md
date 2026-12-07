@@ -2,6 +2,8 @@
 
 蓝牙门禁离线开锁，SwiftUI，无第三方依赖。
 
+配套安卓版：<https://github.com/YiwanGo/BaiyunKeys-Android>。
+
 配套网页版：<https://baiyunkeys-web.pages.dev/>，安卓 / iOS / 电脑浏览器都能用，一套格式互通，导入导出直接搬。
 
 > 安卓用户请使用 Edge 或 Chrome 浏览器打开，系统自带浏览器可能存在 Web Bluetooth 兼容问题。

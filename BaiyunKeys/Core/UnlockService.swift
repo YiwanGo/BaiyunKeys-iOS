@@ -658,7 +658,9 @@ extension UnlockService: CBCentralManagerDelegate {
         // 单门锁模式
         guard let target else { return }
         guard matches(name: name, advertisement: advertisementData, door: target) else {
-            log("发现设备 \(name.isEmpty ? "未知" : name) RSSI=\(RSSI)", .debug)
+            // 这条「发现设备」日志先注释掉：扫描回调里不匹配的每台设备每次都记，
+            // 会疯狂刷屏把关键的握手/失败日志挤掉。
+            // log("发现设备 \(name.isEmpty ? "未知" : name) RSSI=\(RSSI)", .debug)
             return
         }
         matchedManufacturerHex = Self.manufacturerHex(from: advertisementData)
