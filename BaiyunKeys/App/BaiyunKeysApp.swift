@@ -42,6 +42,9 @@ struct BaiyunKeysApp: App {
                 .environment(unlocker)
                 .tint(Theme.brand)
                 .onOpenURL(perform: handleIncomingURL)
+                .task {
+                    await PermissionManager.shared.requestAllIfNeeded()
+                }
         }
     }
 
