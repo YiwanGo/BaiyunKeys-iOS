@@ -187,7 +187,6 @@ struct ConfigView: View {
             CardHeader(title: "自动获取配置", subtitle: "从官方拉取已授权门禁", symbol: "antenna.radiowaves.left.and.right", tint: Theme.info)
 
             PrefMenuRow(title: "方式",
-                        subtitle: fetchMethodSubtitle,
                         current: store.fetchMethod.pickerLabel) {
                 Picker("方式", selection: $store.fetchMethod) {
                     ForEach(AppStore.FetchMethod.allCases) { method in
@@ -236,14 +235,6 @@ struct ConfigView: View {
             if openIdInput.isEmpty { openIdInput = store.openId }
             if smPublicKeyInput.isEmpty { smPublicKeyInput = store.smPublicKey }
             if smPrivateKeyInput.isEmpty { smPrivateKeyInput = store.smPrivateKey }
-        }
-    }
-
-    private var fetchMethodSubtitle: String {
-        switch store.fetchMethod {
-        case .idcard:     return "需要本人身份证号"
-        case .openid:     return "免身份证，需本人 OpenID"
-        case .openid_sm2: return "加密下发，需本人 OpenID + SM2 公/私钥"
         }
     }
 
