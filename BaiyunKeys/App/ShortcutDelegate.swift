@@ -33,11 +33,12 @@ final class ShortcutDelegate: NSObject, UIApplicationDelegate {
 
     private func handle(_ item: UIApplicationShortcutItem) {
         guard item.type == Self.shortcutType else { return }
-        let doorID = item.userInfo?[Self.doorKey] as? String ?? ""
-        // key 与 AppStore.Keys.pendingUnlockDoor 一致（那边是 private，这里照字面量）
+        guard let doorID = item.userInfo?[Self.doorKey] as? String, !doorID.isEmpty else { return }
+
+        // 一份写 UserDefaults 给冷启动兜底（RootView 还没注册通知时，靠
+        // scenePhase.active 的 handlePendingIntent 读）；一份直接放通知 object
+        // 给热启动精确传递——避免只走 UserDefaults 时和 handlePendingIntent 抢时序。
         UserDefaults.standard.set(doorID, forKey: "pendingUnlockDoor")
-        // App 已在前台时 scenePhase 不会变化，必须主动通知 RootView 去消费，
-        // 否则这次点击写了 pending 却没人执行。
-        NotificationCenter.default.post(name: .shortcutUnlockRequested, object: nil)
+        NotificationCenter.default.post(name: .shortcutUnlockRequested, object: doorID)
     }
 }
